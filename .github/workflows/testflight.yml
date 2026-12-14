@@ -13,7 +13,7 @@ concurrency:
 jobs:
   testflight:
     name: Archive & Upload to TestFlight
-    runs-on: macos-26
+    runs-on: macos-26-intel
 
     steps:
       - name: Checkout repository
@@ -75,8 +75,7 @@ jobs:
           mkdir -p "$PWD/build"
 
           PROJECT_BUILD_NUM="$(grep -E '^[[:space:]]*CURRENT_PROJECT_VERSION:' project.yml | head -n 1 | sed -E 's/.*:[[:space:]]*"?([0-9]+)"?.*/\1/')"
-          PROJECT_BUILD_NUM="${PROJECT_BUILD_NUM:-1}"
-          BUILD_NUMBER=$(( PROJECT_BUILD_NUM > GITHUB_RUN_NUMBER ? PROJECT_BUILD_NUM : GITHUB_RUN_NUMBER ))
+          BUILD_NUMBER="${PROJECT_BUILD_NUM:-${GITHUB_RUN_NUMBER}}"
           echo "Archiving LocalPlayer build number: $BUILD_NUMBER (project.yml=$PROJECT_BUILD_NUM, run=$GITHUB_RUN_NUMBER)"
 
           xcodebuild archive \
