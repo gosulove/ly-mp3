@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import MediaPlayer
 import UIKit
@@ -21,10 +22,14 @@ final class AudioPlayerManager: ObservableObject {
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var itemEndObserver: NSObjectProtocol?
+    private var itemStatusCancellable: AnyCancellable?
     private var interruptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
     private var cachedArtwork: MPMediaItemArtwork?
     private var cachedArtworkTrackID: String?
+    private var isSeeking: Bool = false
+    private var seekGeneration: Int = 0
+    private var pendingSeekTime: TimeInterval?
 
     private static let fallbackArtworkImage: UIImage = {
         let size = CGSize(width: 600, height: 600)
@@ -163,12 +168,55 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     func seek(to time: TimeInterval) {
-        let clamped = max(0, min(time, max(duration, 0)))
+        let itemDurationSeconds = player?.currentItem.map { CMTimeGetSeconds($0.duration) } ?? 0
+        let validItemDuration = (itemDurationSeconds.isFinite && itemDurationSeconds > 0) ? itemDurationSeconds : 0
+        let effectiveDuration = max(validItemDuration, duration, currentTrack?.duration ?? 0)
+        if validItemDuration > 0, abs(validItemDuration - duration) > 0.5 {
+            duration = validItemDuration
+        }
+
+        let clamped = max(0, min(time, max(effectiveDuration, 0)))
         currentTime = clamped
-        let cmTime = CMTime(seconds: clamped, preferredTimescale: 600)
-        player?.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        updateNowPlayingInfo()
+
+        guard let player else { return }
+
+        isSeeking = true
+        seekGeneration += 1
+        let activeGeneration = seekGeneration
+
+        if player.currentItem?.status != .readyToPlay {
+            pendingSeekTime = clamped
+        } else {
+            pendingSeekTime = nil
+        }
+
+        let targetTime = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
-                self?.updateNowPlayingInfo()
+                guard let self, self.seekGeneration == activeGeneration else { return }
+
+                if self.player?.currentItem?.status != .readyToPlay, self.pendingSeekTime != nil {
+                    self.currentTime = clamped
+                    self.updateNowPlayingInfo()
+                    return
+                }
+
+                self.isSeeking = false
+                self.pendingSeekTime = nil
+
+                if finished {
+                    let actualSeconds = self.player.map { CMTimeGetSeconds($0.currentTime()) } ?? clamped
+                    if actualSeconds.isFinite, actualSeconds >= 0 {
+                        self.currentTime = min(actualSeconds, max(self.duration, actualSeconds))
+                    } else {
+                        self.currentTime = clamped
+                    }
+                } else {
+                    self.currentTime = clamped
+                }
+
+                self.updateNowPlayingInfo()
             }
         }
     }
@@ -195,17 +243,43 @@ final class AudioPlayerManager: ObservableObject {
         tearDownPlayer()
         activateAudioSession()
 
-        let item = AVPlayerItem(url: track.url)
-        let newPlayer = AVPlayer(playerItem: item)
-        newPlayer.automaticallyWaitsToMinimizeStalling = false
-        self.player = newPlayer
-
+        // Synchronously initialize track metadata and duration before async AVPlayerItem readiness.
+        isSeeking = false
+        pendingSeekTime = nil
+        seekGeneration += 1
         currentTrack = track
         currentTime = 0
         duration = track.duration
         isPlaying = true
         cachedArtwork = nil
         cachedArtworkTrackID = nil
+
+        let asset = AVURLAsset(
+            url: track.url,
+            options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+        )
+        let item = AVPlayerItem(asset: asset)
+        let newPlayer = AVPlayer(playerItem: item)
+        newPlayer.automaticallyWaitsToMinimizeStalling = false
+        self.player = newPlayer
+
+        itemStatusCancellable = item.publisher(for: \.status)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                guard status == .readyToPlay else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, let currentItem = self.player?.currentItem else { return }
+                    let itemSeconds = CMTimeGetSeconds(currentItem.duration)
+                    if itemSeconds.isFinite, itemSeconds > 0 {
+                        self.duration = itemSeconds
+                        self.updateNowPlayingInfo()
+                    }
+                    if let pending = self.pendingSeekTime {
+                        self.pendingSeekTime = nil
+                        self.seek(to: pending)
+                    }
+                }
+            }
 
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
@@ -230,7 +304,7 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func handlePeriodicTime(_ seconds: TimeInterval) {
-        guard seconds.isFinite, seconds >= 0 else { return }
+        guard !isSeeking, seconds.isFinite, seconds >= 0 else { return }
         currentTime = seconds
         if let itemDuration = player?.currentItem?.duration {
             let itemSeconds = CMTimeGetSeconds(itemDuration)
@@ -254,6 +328,9 @@ final class AudioPlayerManager: ObservableObject {
 
     private func stopAndClear() {
         tearDownPlayer()
+        isSeeking = false
+        pendingSeekTime = nil
+        seekGeneration += 1
         currentTrack = nil
         isPlaying = false
         currentTime = 0
@@ -264,6 +341,9 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func tearDownPlayer() {
+        itemStatusCancellable?.cancel()
+        itemStatusCancellable = nil
+
         if let observer = timeObserver, let player {
             player.removeTimeObserver(observer)
         }

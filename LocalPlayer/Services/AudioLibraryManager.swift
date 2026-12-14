@@ -194,7 +194,10 @@ final class AudioLibraryManager: ObservableObject {
         let fileSize = Int64(resourceValues?.fileSize ?? 0)
         let dateAdded = resourceValues?.creationDate ?? resourceValues?.contentModificationDate ?? Date.distantPast
 
-        let asset = AVURLAsset(url: url)
+        let asset = AVURLAsset(
+            url: url,
+            options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+        )
 
         var durationSeconds: TimeInterval = 0
         if let duration = try? await asset.load(.duration) {

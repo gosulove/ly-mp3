@@ -14,8 +14,8 @@ struct NowPlayingView: View {
         isScrubbing ? scrubbingTime : player.currentTime
     }
 
-    private var sliderDuration: TimeInterval {
-        max(player.duration, 1)
+    private var effectiveDuration: TimeInterval {
+        max(player.duration, player.currentTrack?.duration ?? 0, 1)
     }
 
     var body: some View {
@@ -177,25 +177,19 @@ struct NowPlayingView: View {
     }
 
     private var scrubberSection: some View {
-        VStack(spacing: 6) {
-            Slider(
-                value: Binding(
-                    get: { min(displayedTime, sliderDuration) },
-                    set: { newValue in
-                        scrubbingTime = newValue
-                    }
-                ),
-                in: 0...sliderDuration,
-                onEditingChanged: { editing in
-                    isScrubbing = editing
-                    if editing {
-                        scrubbingTime = player.currentTime
-                    } else {
-                        player.seek(to: scrubbingTime)
-                    }
+        VStack(spacing: 4) {
+            InteractiveProgressBar(
+                currentTime: displayedTime,
+                duration: effectiveDuration,
+                isScrubbing: $isScrubbing,
+                onScrubChanged: { targetTime in
+                    scrubbingTime = targetTime
+                },
+                onScrubEnded: { targetTime in
+                    scrubbingTime = targetTime
+                    player.seek(to: targetTime)
                 }
             )
-            .tint(.white)
 
             HStack {
                 Text(AudioTrack.formatTime(displayedTime))
@@ -204,7 +198,7 @@ struct NowPlayingView: View {
 
                 Spacer()
 
-                Text(AudioTrack.formatRemainingTime(current: displayedTime, duration: player.duration))
+                Text(AudioTrack.formatRemainingTime(current: displayedTime, duration: effectiveDuration))
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(.white.opacity(0.72))
             }
@@ -320,6 +314,89 @@ struct NowPlayingView: View {
                     }
                 }
             }
+    }
+}
+
+private struct InteractiveProgressBar: View {
+    let currentTime: TimeInterval
+    let duration: TimeInterval
+    @Binding var isScrubbing: Bool
+    let onScrubChanged: (TimeInterval) -> Void
+    let onScrubEnded: (TimeInterval) -> Void
+
+    private var progress: Double {
+        guard duration > 0 else { return 0 }
+        return min(max(currentTime / duration, 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let trackHeight: CGFloat = isScrubbing ? 8 : 5
+            let thumbSize: CGFloat = isScrubbing ? 18 : 14
+            let filledWidth = max(0, min(width, width * progress))
+            let thumbOffsetX = max(0, min(max(width - thumbSize, 0), filledWidth - thumbSize / 2))
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.24))
+                    .frame(height: trackHeight)
+
+                Capsule()
+                    .fill(.white)
+                    .frame(width: filledWidth, height: trackHeight)
+
+                Circle()
+                    .fill(.white)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .shadow(
+                        color: .black.opacity(isScrubbing ? 0.40 : 0.25),
+                        radius: isScrubbing ? 6 : 3,
+                        y: 1
+                    )
+                    .offset(x: thumbOffsetX)
+            }
+            .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
+            .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        guard duration > 0, width > 0 else { return }
+                        let fraction = min(max(Double(value.location.x / width), 0), 1)
+                        if !isScrubbing {
+                            isScrubbing = true
+                        }
+                        onScrubChanged(fraction * duration)
+                    }
+                    .onEnded { value in
+                        guard duration > 0, width > 0 else {
+                            isScrubbing = false
+                            return
+                        }
+                        let fraction = min(max(Double(value.location.x / width), 0), 1)
+                        let targetTime = fraction * duration
+                        onScrubEnded(targetTime)
+                        isScrubbing = false
+                    }
+            )
+        }
+        .frame(height: 32)
+        .accessibilityElement()
+        .accessibilityLabel("Playback Position")
+        .accessibilityValue("\(AudioTrack.formatTime(currentTime)) of \(AudioTrack.formatTime(duration))")
+        .accessibilityAdjustableAction { direction in
+            guard duration > 0 else { return }
+            let step: TimeInterval = 10
+            switch direction {
+            case .increment:
+                onScrubEnded(min(currentTime + step, duration))
+            case .decrement:
+                onScrubEnded(max(currentTime - step, 0))
+            @unknown default:
+                break
+            }
+        }
     }
 }
 
