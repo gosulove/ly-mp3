@@ -1,0 +1,22 @@
+# Xcode / xcodegen generated files
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.xcarchive
+*.dSYM.zip
+*.dSYM
+
+# macOS / Swift
+.DS_Store
+.build/
+.swiftpm/
+
+# Secrets & Certificates
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+ExportOptions.plist
