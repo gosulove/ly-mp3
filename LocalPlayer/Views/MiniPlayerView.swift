@@ -20,17 +20,11 @@ struct MiniPlayerView: View {
                                 .frame(width: 46, height: 46)
                                 .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(track.title)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-
-                                Text(track.artist)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                            Text(track.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
                             Spacer(minLength: 8)
                         }

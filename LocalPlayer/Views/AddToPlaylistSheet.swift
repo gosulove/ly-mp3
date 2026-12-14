@@ -18,15 +18,10 @@ struct AddToPlaylistSheet: View {
                         ArtworkView(artworkData: track.artworkData, cornerRadius: 8, symbolSize: 18)
                             .frame(width: 44, height: 44)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                            Text(track.artist)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                        Text(track.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                     .padding(.vertical, 2)
                 }

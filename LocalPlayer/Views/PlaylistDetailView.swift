@@ -304,23 +304,23 @@ private struct AddTracksToPlaylistSheet: View {
                                 ArtworkView(artworkData: track.artworkData, cornerRadius: 8, symbolSize: 16)
                                     .frame(width: 44, height: 44)
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(track.title)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(isAlreadyAdded ? .secondary : .primary)
-                                        .lineLimit(1)
-
-                                    Text(isAlreadyAdded ? "Already in playlist" : track.artist)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                                Text(track.title)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(isAlreadyAdded ? .secondary : .primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
 
                                 Spacer()
 
-                                Text(track.formattedDuration)
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                                if isAlreadyAdded {
+                                    Text("Added")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text(track.formattedDuration)
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             .contentShape(Rectangle())
                         }
@@ -335,7 +335,7 @@ private struct AddTracksToPlaylistSheet: View {
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search tracks or artists"
+                prompt: "Search tracks"
             )
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

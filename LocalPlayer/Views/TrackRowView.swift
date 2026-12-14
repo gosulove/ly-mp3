@@ -16,17 +16,11 @@ struct TrackRowView: View {
                     }
                 }
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.title)
-                    .font(.body.weight(isCurrent ? .semibold : .medium))
-                    .foregroundStyle(isCurrent ? Color.accentColor : .primary)
-                    .lineLimit(1)
-
-                Text(track.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            Text(track.title)
+                .font(.body.weight(isCurrent ? .semibold : .medium))
+                .foregroundStyle(isCurrent ? Color.accentColor : .primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
             Spacer(minLength: 8)
 

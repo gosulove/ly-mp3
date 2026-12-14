@@ -2,9 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum LibrarySegment: String, CaseIterable, Identifiable {
-    case allTracks = "All Tracks"
-    case recentlyAdded = "Recently Added"
     case playlists = "Playlists"
+    case recentlyAdded = "Recently Added"
+    case allTracks = "All Tracks"
 
     var id: String { rawValue }
 }
@@ -14,7 +14,7 @@ struct LibraryView: View {
     @ObservedObject var player: AudioPlayerManager
     @ObservedObject var playlistManager: PlaylistManager
 
-    @State private var selectedSegment: LibrarySegment = .allTracks
+    @State private var selectedSegment: LibrarySegment = .playlists
     @State private var searchText: String = ""
     @State private var isShowingImporter: Bool = false
     @State private var isShowingNowPlaying: Bool = false
@@ -67,7 +67,7 @@ struct LibraryView: View {
     }
 
     private var searchPrompt: String {
-        selectedSegment == .playlists ? "Search playlists" : "Search tracks or artists"
+        selectedSegment == .playlists ? "Search playlists" : "Search tracks"
     }
 
     var body: some View {
@@ -98,13 +98,24 @@ struct LibraryView: View {
             )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isShowingImporter = true
+                    Menu {
+                        Button {
+                            isShowingImporter = true
+                        } label: {
+                            Label("Add Song", systemImage: "music.note")
+                        }
+
+                        Button {
+                            newPlaylistName = ""
+                            isShowingNewPlaylistAlert = true
+                        } label: {
+                            Label("Add Playlist", systemImage: "text.badge.plus")
+                        }
                     } label: {
                         Image(systemName: "plus")
                             .font(.body.weight(.semibold))
                     }
-                    .accessibilityLabel("Import Audio Files")
+                    .accessibilityLabel("Add")
                 }
             }
         }
@@ -223,7 +234,9 @@ struct LibraryView: View {
             }
             .pickerStyle(.segmented)
 
-            statusCapsule
+            if selectedSegment == .allTracks {
+                statusCapsule
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -261,7 +274,9 @@ struct LibraryView: View {
             }
             .pickerStyle(.segmented)
 
-            statusCapsule
+            if selectedSegment == .allTracks {
+                statusCapsule
+            }
         }
         .textCase(nil)
         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 12, trailing: 0))
@@ -334,60 +349,51 @@ struct LibraryView: View {
         }
     }
 
+    @ViewBuilder
     private var playlistsView: some View {
-        List {
-            Section {
-                Button {
-                    newPlaylistName = ""
-                    isShowingNewPlaylistAlert = true
-                } label: {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.14))
-                                .frame(width: 50, height: 50)
-                            Image(systemName: "plus")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
-                        }
+        if displayedPlaylists.isEmpty {
+            ScrollView {
+                VStack(spacing: 0) {
+                    headerControls
 
-                        Text("New Playlist")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-
-                        Spacer()
-                    }
-                    .padding(.vertical, 3)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            } header: {
-                listHeaderSection
-            }
-
-            if displayedPlaylists.isEmpty {
-                Section {
                     if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        VStack(spacing: 8) {
-                            Text("No Playlists Yet")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text("Tap New Playlist above to group your local tracks.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
+                        VStack(spacing: 16) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.accentColor.opacity(0.12))
+                                    .frame(width: 84, height: 84)
+
+                                Image(systemName: "music.note.list")
+                                    .font(.system(size: 34, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .padding(.top, 56)
+
+                            VStack(spacing: 8) {
+                                Text("No Playlists Yet")
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(.primary)
+
+                                Text("Tap + above and choose Add Playlist to organize your tracks.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, 32)
+                            }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 18)
                     } else {
-                        Text("No playlists match \"\(searchText)\".")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 12)
+                        ContentUnavailableView.search(text: searchText)
+                            .padding(.top, 48)
                     }
                 }
-            } else {
+            }
+            .background(Color(.systemGroupedBackground))
+            .refreshable {
+                await library.scanDocuments()
+            }
+        } else {
+            List {
                 Section {
                     ForEach(displayedPlaylists) { playlist in
                         let count = playlistManager.trackCount(for: playlist, in: library.tracks)
@@ -449,12 +455,14 @@ struct LibraryView: View {
                             }
                         }
                     }
+                } header: {
+                    listHeaderSection
                 }
             }
-        }
-        .listStyle(.insetGrouped)
-        .refreshable {
-            await library.scanDocuments()
+            .listStyle(.insetGrouped)
+            .refreshable {
+                await library.scanDocuments()
+            }
         }
     }
 
