@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 enum LibrarySegment: String, CaseIterable, Identifiable {
     case allTracks = "All Tracks"
     case recentlyAdded = "Recently Added"
+    case playlists = "Playlists"
 
     var id: String { rawValue }
 }
@@ -11,16 +12,30 @@ enum LibrarySegment: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @ObservedObject var library: AudioLibraryManager
     @ObservedObject var player: AudioPlayerManager
+    @ObservedObject var playlistManager: PlaylistManager
 
     @State private var selectedSegment: LibrarySegment = .allTracks
     @State private var searchText: String = ""
     @State private var isShowingImporter: Bool = false
     @State private var isShowingNowPlaying: Bool = false
 
+    // Single-track rename state
+    @State private var trackToRename: AudioTrack?
+    @State private var renameTrackText: String = ""
+
+    // Track -> Playlist assignment sheet
+    @State private var trackForPlaylistSheet: AudioTrack?
+
+    // Playlist create / rename state
+    @State private var isShowingNewPlaylistAlert: Bool = false
+    @State private var newPlaylistName: String = ""
+    @State private var playlistToRename: Playlist?
+    @State private var renamePlaylistText: String = ""
+
     private var displayedTracks: [AudioTrack] {
         let sorted: [AudioTrack]
         switch selectedSegment {
-        case .allTracks:
+        case .allTracks, .playlists:
             sorted = library.tracks.sorted {
                 $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
             }
@@ -43,10 +58,24 @@ struct LibraryView: View {
         }
     }
 
+    private var displayedPlaylists: [Playlist] {
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else { return playlistManager.playlists }
+        return playlistManager.playlists.filter {
+            $0.name.localizedCaseInsensitiveContains(trimmedQuery)
+        }
+    }
+
+    private var searchPrompt: String {
+        selectedSegment == .playlists ? "Search playlists" : "Search tracks or artists"
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if library.tracks.isEmpty && !library.isScanning {
+                if selectedSegment == .playlists {
+                    playlistsView
+                } else if library.tracks.isEmpty && !library.isScanning {
                     emptyLibraryView
                 } else if displayedTracks.isEmpty && !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     VStack(spacing: 0) {
@@ -55,16 +84,17 @@ struct LibraryView: View {
                         ContentUnavailableView.search(text: searchText)
                         Spacer()
                     }
+                    .background(Color(.systemGroupedBackground))
                 } else {
                     trackListView
                 }
             }
-            .navigationTitle("LocalPlayer")
+            .navigationTitle("LY MP3 Player")
             .navigationBarTitleDisplayMode(.large)
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Search tracks or artists"
+                prompt: searchPrompt
             )
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -77,15 +107,15 @@ struct LibraryView: View {
                     .accessibilityLabel("Import Audio Files")
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if player.currentTrack != nil {
-                    MiniPlayerView(player: player) {
-                        isShowingNowPlaying = true
-                    }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if player.currentTrack != nil {
+                MiniPlayerView(player: player) {
+                    isShowingNowPlaying = true
                 }
             }
-            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: player.currentTrack?.id)
         }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: player.currentTrack?.id)
         .fileImporter(
             isPresented: $isShowingImporter,
             allowedContentTypes: AudioLibraryManager.supportedContentTypes,
@@ -103,8 +133,72 @@ struct LibraryView: View {
         .fullScreenCover(isPresented: $isShowingNowPlaying) {
             NowPlayingView(player: player)
         }
+        .sheet(item: $trackForPlaylistSheet) { track in
+            AddToPlaylistSheet(
+                track: track,
+                library: library,
+                player: player,
+                playlistManager: playlistManager
+            )
+        }
         .alert(
-            "Import Error",
+            "Rename Track",
+            isPresented: Binding(
+                get: { trackToRename != nil },
+                set: { if !$0 { trackToRename = nil } }
+            )
+        ) {
+            TextField("Track Name", text: $renameTrackText)
+            Button("Cancel", role: .cancel) {
+                trackToRename = nil
+                renameTrackText = ""
+            }
+            Button("Save") {
+                if let track = trackToRename {
+                    performTrackRename(track, newName: renameTrackText)
+                }
+                trackToRename = nil
+                renameTrackText = ""
+            }
+        } message: {
+            Text("Enter a new name for this audio file.")
+        }
+        .alert("New Playlist", isPresented: $isShowingNewPlaylistAlert) {
+            TextField("Playlist Name", text: $newPlaylistName)
+            Button("Cancel", role: .cancel) {
+                newPlaylistName = ""
+            }
+            Button("Create") {
+                playlistManager.createPlaylist(name: newPlaylistName)
+                newPlaylistName = ""
+            }
+        } message: {
+            Text("Enter a name for your new playlist.")
+        }
+        .alert(
+            "Rename Playlist",
+            isPresented: Binding(
+                get: { playlistToRename != nil },
+                set: { if !$0 { playlistToRename = nil } }
+            )
+        ) {
+            TextField("Playlist Name", text: $renamePlaylistText)
+            Button("Cancel", role: .cancel) {
+                playlistToRename = nil
+                renamePlaylistText = ""
+            }
+            Button("Save") {
+                if let playlist = playlistToRename {
+                    playlistManager.renamePlaylist(playlist, to: renamePlaylistText)
+                }
+                playlistToRename = nil
+                renamePlaylistText = ""
+            }
+        } message: {
+            Text("Enter a new name for this playlist.")
+        }
+        .alert(
+            "Error",
             isPresented: Binding(
                 get: { library.errorMessage != nil },
                 set: { if !$0 { library.errorMessage = nil } }
@@ -122,7 +216,7 @@ struct LibraryView: View {
 
     private var headerControls: some View {
         VStack(spacing: 12) {
-            Picker("Sort Order", selection: $selectedSegment) {
+            Picker("Library View", selection: $selectedSegment) {
                 ForEach(LibrarySegment.allCases) { segment in
                     Text(segment.rawValue).tag(segment)
                 }
@@ -158,6 +252,21 @@ struct LibraryView: View {
         )
     }
 
+    private var listHeaderSection: some View {
+        VStack(spacing: 12) {
+            Picker("Library View", selection: $selectedSegment) {
+                ForEach(LibrarySegment.allCases) { segment in
+                    Text(segment.rawValue).tag(segment)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            statusCapsule
+        }
+        .textCase(nil)
+        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 12, trailing: 0))
+    }
+
     private var trackListView: some View {
         List {
             Section {
@@ -172,7 +281,42 @@ struct LibraryView: View {
                     .onTapGesture {
                         handleTrackTap(track)
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) {
+                            deleteTrack(track)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+
+                        Button {
+                            beginTrackRename(track)
+                        } label: {
+                            Label("Rename", systemImage: "pencil")
+                        }
+                        .tint(.orange)
+
+                        Button {
+                            trackForPlaylistSheet = track
+                        } label: {
+                            Label("Playlist", systemImage: "text.badge.plus")
+                        }
+                        .tint(.indigo)
+                    }
+                    .contextMenu {
+                        Button {
+                            trackForPlaylistSheet = track
+                        } label: {
+                            Label("Add to Playlist...", systemImage: "text.badge.plus")
+                        }
+
+                        Button {
+                            beginTrackRename(track)
+                        } label: {
+                            Label("Rename", systemImage: "pencil")
+                        }
+
+                        Divider()
+
                         Button(role: .destructive) {
                             deleteTrack(track)
                         } label: {
@@ -181,18 +325,131 @@ struct LibraryView: View {
                     }
                 }
             } header: {
-                VStack(spacing: 12) {
-                    Picker("Sort Order", selection: $selectedSegment) {
-                        ForEach(LibrarySegment.allCases) { segment in
-                            Text(segment.rawValue).tag(segment)
+                listHeaderSection
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable {
+            await library.scanDocuments()
+        }
+    }
+
+    private var playlistsView: some View {
+        List {
+            Section {
+                Button {
+                    newPlaylistName = ""
+                    isShowingNewPlaylistAlert = true
+                } label: {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color.accentColor.opacity(0.14))
+                                .frame(width: 50, height: 50)
+                            Image(systemName: "plus")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+
+                        Text("New Playlist")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+
+                        Spacer()
+                    }
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } header: {
+                listHeaderSection
+            }
+
+            if displayedPlaylists.isEmpty {
+                Section {
+                    if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        VStack(spacing: 8) {
+                            Text("No Playlists Yet")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("Tap New Playlist above to group your local tracks.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 18)
+                    } else {
+                        Text("No playlists match \"\(searchText)\".")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, 12)
+                    }
+                }
+            } else {
+                Section {
+                    ForEach(displayedPlaylists) { playlist in
+                        let count = playlistManager.trackCount(for: playlist, in: library.tracks)
+
+                        NavigationLink {
+                            PlaylistDetailView(
+                                playlistID: playlist.id,
+                                library: library,
+                                player: player,
+                                playlistManager: playlistManager,
+                                onOpenNowPlaying: { isShowingNowPlaying = true }
+                            )
+                        } label: {
+                            HStack(spacing: 12) {
+                                PlaylistIconView(size: 50, cornerRadius: 10, symbolSize: 20)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(playlist.name)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+
+                                    Text("\(count) \(count == 1 ? "track" : "tracks")")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer(minLength: 8)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                playlistManager.deletePlaylist(playlist)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+
+                            Button {
+                                renamePlaylistText = playlist.name
+                                playlistToRename = playlist
+                            } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+                            .tint(.orange)
+                        }
+                        .contextMenu {
+                            Button {
+                                renamePlaylistText = playlist.name
+                                playlistToRename = playlist
+                            } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+
+                            Button(role: .destructive) {
+                                playlistManager.deletePlaylist(playlist)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
                         }
                     }
-                    .pickerStyle(.segmented)
-
-                    statusCapsule
                 }
-                .textCase(nil)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 12, trailing: 0))
             }
         }
         .listStyle(.insetGrouped)
@@ -223,7 +480,7 @@ struct LibraryView: View {
                             .font(.title3.weight(.bold))
                             .foregroundStyle(.primary)
 
-                        Text("Drop MP3s into Files > On My iPhone > LocalPlayer, or tap + above to import.")
+                        Text("Drop MP3s into Files > On My iPhone > MP3 Player, or tap + above to import.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -254,65 +511,33 @@ struct LibraryView: View {
     // MARK: - Actions
 
     private func handleTrackTap(_ track: AudioTrack) {
-        if player.currentTrack?.id == track.id {
+        if player.currentTrack?.id == track.id && player.activePlaylistID == nil {
             if player.isPlaying {
                 isShowingNowPlaying = true
             } else {
                 player.resume()
             }
         } else {
-            player.play(track: track, in: displayedTracks)
+            player.play(track: track, in: displayedTracks, playlistID: nil)
         }
+    }
+
+    private func beginTrackRename(_ track: AudioTrack) {
+        renameTrackText = track.title
+        trackToRename = track
+    }
+
+    private func performTrackRename(_ track: AudioTrack, newName: String) {
+        let oldID = track.id
+        let oldRelativePath = track.relativePath
+        guard let updatedTrack = library.renameTrack(track, to: newName) else { return }
+        playlistManager.handleTrackRenamed(from: oldRelativePath, to: updatedTrack.relativePath)
+        player.handleTrackRenamed(oldID: oldID, updatedTrack: updatedTrack)
     }
 
     private func deleteTrack(_ track: AudioTrack) {
         player.handleTrackDeleted(track)
+        playlistManager.handleTrackDeleted(track.relativePath)
         library.deleteTrack(track)
-    }
-}
-
-private struct TrackRowView: View {
-    let track: AudioTrack
-    let isCurrent: Bool
-    let isPlaying: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ArtworkView(artworkData: track.artworkData, cornerRadius: 10, symbolSize: 20)
-                .frame(width: 50, height: 50)
-                .overlay {
-                    if isCurrent {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.accentColor, lineWidth: 2)
-                    }
-                }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.title)
-                    .font(.body.weight(isCurrent ? .semibold : .medium))
-                    .foregroundStyle(isCurrent ? Color.accentColor : .primary)
-                    .lineLimit(1)
-
-                HStack(spacing: 5) {
-                    Text(track.artist)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            HStack(spacing: 10) {
-                if isCurrent {
-                    WaveformIndicatorView(isPlaying: isPlaying, color: .accentColor)
-                }
-
-                Text(track.formattedDuration)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
-            }
-        }
-        .padding(.vertical, 3)
     }
 }

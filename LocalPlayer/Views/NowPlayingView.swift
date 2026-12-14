@@ -20,33 +20,38 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            ambientBackground
+            fixedBackground
 
             if let track = player.currentTrack {
-                VStack(spacing: 0) {
-                    headerBar(track: track)
-                        .padding(.top, 8)
+                GeometryReader { proxy in
+                    let coverSize = min(max(proxy.size.width - 52, 220), 316)
 
-                    Spacer(minLength: 16)
+                    VStack(spacing: 0) {
+                        headerBar(track: track)
+                            .padding(.top, 8)
 
-                    artworkSection(track: track)
+                        Spacer(minLength: 16)
 
-                    Spacer(minLength: 24)
+                        artworkSection(track: track, size: coverSize)
 
-                    trackMetadata(track: track)
-                        .padding(.bottom, 20)
+                        Spacer(minLength: 24)
 
-                    scrubberSection
-                        .padding(.bottom, 26)
+                        trackMetadata(track: track)
+                            .padding(.bottom, 20)
 
-                    transportControls
-                        .padding(.bottom, 28)
+                        scrubberSection
+                            .padding(.bottom, 26)
 
-                    bottomUtilityBar
-                        .padding(.bottom, 12)
+                        transportControls
+                            .padding(.bottom, 26)
+
+                        bottomUtilityBar
+                            .padding(.bottom, 12)
+                    }
+                    .padding(.horizontal, 26)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .offset(y: max(0, dragOffset))
                 }
-                .padding(.horizontal, 26)
-                .offset(y: max(0, dragOffset))
             } else {
                 VStack(spacing: 16) {
                     Text("Not Playing")
@@ -69,45 +74,17 @@ struct NowPlayingView: View {
 
     // MARK: - Subviews
 
-    @ViewBuilder
-    private var ambientBackground: some View {
-        ZStack {
-            Color(red: 0.06, green: 0.06, blue: 0.10)
-                .ignoresSafeArea()
-
-            if let data = player.currentTrack?.artworkData,
-               let uiImage = UIImage(data: data) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 72)
-                    .scaleEffect(1.3)
-                    .opacity(0.45)
-                    .ignoresSafeArea()
-            } else {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.14, green: 0.12, blue: 0.36).opacity(0.95),
-                        Color(red: 0.25, green: 0.10, blue: 0.42).opacity(0.85),
-                        Color(red: 0.06, green: 0.06, blue: 0.10)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-            }
-
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.25),
-                    Color.black.opacity(0.50),
-                    Color.black.opacity(0.82)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-        }
+    private var fixedBackground: some View {
+        LinearGradient(
+            colors: [
+                Color(red: 30.0 / 255.0, green: 17.0 / 255.0, blue: 54.0 / 255.0), // #1E1136
+                Color(red: 18.0 / 255.0, green: 12.0 / 255.0, blue: 34.0 / 255.0),
+                Color(red: 10.0 / 255.0, green: 8.0 / 255.0, blue: 18.0 / 255.0)   // #0A0812
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .ignoresSafeArea()
     }
 
     private func headerBar(track: AudioTrack) -> some View {
@@ -122,9 +99,9 @@ struct NowPlayingView: View {
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.12), in: Circle())
+                        .background(.white.opacity(0.14), in: Circle())
                 }
                 .accessibilityLabel("Dismiss Now Playing")
 
@@ -134,11 +111,11 @@ struct NowPlayingView: View {
                     Text("NOW PLAYING")
                         .font(.caption2.weight(.bold))
                         .tracking(1.4)
-                        .foregroundStyle(.white.opacity(0.68))
+                        .foregroundStyle(.white.opacity(0.75))
 
                     Text("\(track.uppercaseFormat) • \(track.formattedFileSize)")
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(.white.opacity(0.55))
                 }
 
                 Spacer()
@@ -151,29 +128,32 @@ struct NowPlayingView: View {
         .gesture(dismissDragGesture)
     }
 
-    private func artworkSection(track: AudioTrack) -> some View {
-        ArtworkView(artworkData: track.artworkData, cornerRadius: 24, symbolSize: 84)
-            .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 340)
-            .scaleEffect(player.isPlaying ? 1.0 : 0.90)
-            .shadow(color: .black.opacity(player.isPlaying ? 0.45 : 0.25), radius: player.isPlaying ? 28 : 12, y: 14)
-            .animation(.spring(response: 0.45, dampingFraction: 0.78), value: player.isPlaying)
+    private func artworkSection(track: AudioTrack, size: CGFloat) -> some View {
+        ArtworkView(artworkData: track.artworkData, cornerRadius: 20, symbolSize: 84)
+            .frame(width: size, height: size)
+            .clipped()
+            .scaleEffect(player.isPlaying ? 1.0 : 0.92)
+            .shadow(color: .black.opacity(player.isPlaying ? 0.45 : 0.25), radius: player.isPlaying ? 26 : 12, y: 14)
+            .animation(.spring(response: 0.42, dampingFraction: 0.8), value: player.isPlaying)
+            .frame(width: size, height: size)
             .gesture(dismissDragGesture)
     }
 
     private func trackMetadata(track: AudioTrack) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(track.title)
-                .font(.title2.weight(.bold))
+                .font(.title2.bold())
                 .foregroundStyle(.white)
-                .lineLimit(2)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
             Text(track.artist)
                 .font(.body.weight(.medium))
-                .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(.white.opacity(0.7))
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56, alignment: .topLeading)
     }
 
     private var scrubberSection: some View {
@@ -213,12 +193,16 @@ struct NowPlayingView: View {
                 VStack(spacing: 4) {
                     Image(systemName: "shuffle")
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(player.isShuffleEnabled ? Color.accentColor : .white.opacity(0.75))
+                        .foregroundStyle(player.isShuffleEnabled ? .white : .white.opacity(0.55))
                     Circle()
-                        .fill(player.isShuffleEnabled ? Color.accentColor : .clear)
+                        .fill(player.isShuffleEnabled ? .white : .clear)
                         .frame(width: 4, height: 4)
                 }
                 .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(player.isShuffleEnabled ? .white.opacity(0.16) : .clear)
+                )
                 .contentShape(Rectangle())
             }
             .accessibilityLabel(player.isShuffleEnabled ? "Disable Shuffle" : "Enable Shuffle")
@@ -245,7 +229,7 @@ struct NowPlayingView: View {
                     Circle()
                         .fill(.white)
                         .frame(width: 72, height: 72)
-                        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
 
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 30, weight: .bold))
@@ -276,12 +260,16 @@ struct NowPlayingView: View {
                 VStack(spacing: 4) {
                     Image(systemName: "repeat.1")
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(player.isRepeatOneEnabled ? Color.accentColor : .white.opacity(0.75))
+                        .foregroundStyle(player.isRepeatOneEnabled ? .white : .white.opacity(0.55))
                     Circle()
-                        .fill(player.isRepeatOneEnabled ? Color.accentColor : .clear)
+                        .fill(player.isRepeatOneEnabled ? .white : .clear)
                         .frame(width: 4, height: 4)
                 }
                 .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(player.isRepeatOneEnabled ? .white.opacity(0.16) : .clear)
+                )
                 .contentShape(Rectangle())
             }
             .accessibilityLabel(player.isRepeatOneEnabled ? "Disable Repeat One" : "Enable Repeat One")
@@ -332,7 +320,7 @@ private struct InteractiveProgressBar: View {
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
-            let trackHeight: CGFloat = isScrubbing ? 8 : 5
+            let trackHeight: CGFloat = isScrubbing ? 7 : 5
             let thumbSize: CGFloat = isScrubbing ? 18 : 14
             let filledWidth = max(0, min(width, width * progress))
             let thumbOffsetX = max(0, min(max(width - thumbSize, 0), filledWidth - thumbSize / 2))
@@ -344,7 +332,7 @@ private struct InteractiveProgressBar: View {
 
                 Capsule()
                     .fill(.white)
-                    .frame(width: filledWidth, height: trackHeight)
+                    .frame(width: max(filledWidth, thumbSize / 2), height: trackHeight)
 
                 Circle()
                     .fill(.white)
@@ -356,7 +344,7 @@ private struct InteractiveProgressBar: View {
                     )
                     .offset(x: thumbOffsetX)
             }
-            .frame(maxWidth: .infinity, minHeight: 32, maxHeight: 32, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28, alignment: .leading)
             .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.8), value: isScrubbing)
             .contentShape(Rectangle())
             .gesture(
@@ -381,7 +369,7 @@ private struct InteractiveProgressBar: View {
                     }
             )
         }
-        .frame(height: 32)
+        .frame(height: 28)
         .accessibilityElement()
         .accessibilityLabel("Playback Position")
         .accessibilityValue("\(AudioTrack.formatTime(currentTime)) of \(AudioTrack.formatTime(duration))")
@@ -403,8 +391,8 @@ private struct InteractiveProgressBar: View {
 private struct AirPlayRoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
-        picker.tintColor = UIColor.white.withAlphaComponent(0.75)
-        picker.activeTintColor = UIColor(named: "AccentColor") ?? .systemPink
+        picker.tintColor = UIColor.white
+        picker.activeTintColor = UIColor.white
         picker.prioritizesVideoDevices = false
         return picker
     }

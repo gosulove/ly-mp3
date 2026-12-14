@@ -8,6 +8,7 @@ import UIKit
 final class AudioPlayerManager: ObservableObject {
     @Published private(set) var queue: [AudioTrack] = []
     @Published private(set) var currentTrack: AudioTrack?
+    @Published private(set) var activePlaylistID: UUID?
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var currentTime: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
@@ -81,9 +82,17 @@ final class AudioPlayerManager: ObservableObject {
         if let current = currentTrack {
             if let refreshed = updatedByID[current.id] {
                 currentTrack = refreshed
+                updateNowPlayingInfo()
             } else {
                 stopAndClear()
             }
+        }
+
+        if activePlaylistID != nil {
+            // Keep playback strictly scoped to the active playlist; only refresh existing track entries.
+            queue = queue.compactMap { updatedByID[$0.id] }
+            playOrder = playOrder.compactMap { updatedByID[$0.id] }
+            return
         }
 
         if queue.isEmpty {
@@ -98,7 +107,27 @@ final class AudioPlayerManager: ObservableObject {
         }
     }
 
-    func play(track: AudioTrack, in trackList: [AudioTrack]) {
+    func syncPlaylistQueue(playlistID: UUID, tracks: [AudioTrack]) {
+        guard activePlaylistID == playlistID else { return }
+        queue = tracks
+        rebuildPlayOrder(keeping: currentTrack)
+    }
+
+    func handleTrackRenamed(oldID: String, updatedTrack: AudioTrack) {
+        queue = queue.map { $0.id == oldID ? updatedTrack : $0 }
+        playOrder = playOrder.map { $0.id == oldID ? updatedTrack : $0 }
+
+        if currentTrack?.id == oldID {
+            currentTrack = updatedTrack
+            if cachedArtworkTrackID == oldID {
+                cachedArtworkTrackID = updatedTrack.id
+            }
+            updateNowPlayingInfo()
+        }
+    }
+
+    func play(track: AudioTrack, in trackList: [AudioTrack], playlistID: UUID? = nil) {
+        activePlaylistID = playlistID
         if !trackList.isEmpty {
             queue = trackList
             rebuildPlayOrder(keeping: track)

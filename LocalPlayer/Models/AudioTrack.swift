@@ -3,6 +3,7 @@ import UIKit
 
 struct AudioTrack: Identifiable, Hashable, Sendable {
     let id: String
+    let relativePath: String
     let url: URL
     let fileName: String
     let fileExtension: String

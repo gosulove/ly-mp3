@@ -21,6 +21,9 @@ final class AudioLibraryManager: ObservableObject {
     @Published private(set) var isScanning: Bool = false
     @Published var errorMessage: String?
 
+    private let customTitlesURL: URL
+    private var customTitles: [String: String] = [:]
+
     var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
@@ -43,7 +46,16 @@ final class AudioLibraryManager: ObservableObject {
     }
 
     init() {
+        let fm = FileManager.default
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let folder = appSupport.appendingPathComponent("LocalPlayer", isDirectory: true)
+        if !fm.fileExists(atPath: folder.path) {
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        self.customTitlesURL = folder.appendingPathComponent("custom_titles.json")
         ensureDocumentsDirectoryExists()
+        loadCustomTitles()
     }
 
     private func ensureDocumentsDirectoryExists() {
@@ -53,22 +65,42 @@ final class AudioLibraryManager: ObservableObject {
         }
     }
 
+    private func loadCustomTitles() {
+        guard let data = try? Data(contentsOf: customTitlesURL),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            customTitles = [:]
+            return
+        }
+        customTitles = decoded
+    }
+
+    private func saveCustomTitles() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(customTitles) {
+            try? data.write(to: customTitlesURL, options: [.atomic])
+        }
+    }
+
     func scanDocuments() async {
         guard !isScanning else { return }
         isScanning = true
         defer { isScanning = false }
 
         ensureDocumentsDirectoryExists()
-        let rootURL = documentsURL
+        let rootURL = documentsURL.standardizedFileURL
         let audioURLs = Self.discoverAudioFiles(in: rootURL)
+        let titleOverrides = customTitles
 
         var loadedTracks: [AudioTrack] = []
         loadedTracks.reserveCapacity(audioURLs.count)
 
         await withTaskGroup(of: AudioTrack?.self) { group in
             for url in audioURLs {
+                let relPath = Self.relativePath(for: url, under: rootURL)
+                let customTitle = titleOverrides[relPath]
                 group.addTask {
-                    await Self.extractTrack(from: url)
+                    await Self.extractTrack(from: url, relativePath: relPath, customTitle: customTitle)
                 }
             }
             for await track in group {
@@ -128,6 +160,86 @@ final class AudioLibraryManager: ObservableObject {
         await importFiles(from: [url])
     }
 
+    func renameTrack(_ track: AudioTrack, to rawNewName: String) -> AudioTrack? {
+        let sanitizedBase = Self.sanitizeTrackName(rawNewName, fileExtension: track.fileExtension)
+        guard !sanitizedBase.isEmpty else {
+            errorMessage = "Please enter a valid track name."
+            return nil
+        }
+
+        let fm = FileManager.default
+        let oldURL = track.url.standardizedFileURL
+        let parentDir = oldURL.deletingLastPathComponent()
+        let ext = track.fileExtension
+        let desiredFileName = ext.isEmpty ? sanitizedBase : "\(sanitizedBase).\(ext)"
+        let desiredURL = parentDir.appendingPathComponent(desiredFileName).standardizedFileURL
+
+        let finalURL: URL
+        if desiredURL.path == oldURL.path {
+            // Exact same filename on disk — just persist custom display title override.
+            finalURL = oldURL
+        } else if oldURL.lastPathComponent.caseInsensitiveCompare(desiredFileName) == .orderedSame {
+            // Case-only rename on APFS: move via a temporary name to avoid self-collision.
+            let tempName = ".\(UUID().uuidString).\(ext)"
+            let tempURL = parentDir.appendingPathComponent(tempName)
+            do {
+                try fm.moveItem(at: oldURL, to: tempURL)
+                try fm.moveItem(at: tempURL, to: desiredURL)
+                finalURL = desiredURL
+            } catch {
+                if fm.fileExists(atPath: tempURL.path) && !fm.fileExists(atPath: oldURL.path) {
+                    try? fm.moveItem(at: tempURL, to: oldURL)
+                }
+                errorMessage = "Failed to rename \"\(track.title)\": \(error.localizedDescription)"
+                return nil
+            }
+        } else {
+            let uniqueTarget = uniqueDestinationURL(for: desiredFileName, in: parentDir).standardizedFileURL
+            do {
+                try fm.moveItem(at: oldURL, to: uniqueTarget)
+                finalURL = uniqueTarget
+            } catch {
+                errorMessage = "Failed to rename \"\(track.title)\": \(error.localizedDescription)"
+                return nil
+            }
+        }
+
+        let rootURL = documentsURL.standardizedFileURL
+        let newRelativePath = Self.relativePath(for: finalURL, under: rootURL)
+        let newFileNameWithoutExt = finalURL.deletingPathExtension().lastPathComponent
+
+        // Persist user's custom display title with higher priority than embedded ID3 tags.
+        customTitles.removeValue(forKey: track.relativePath)
+        customTitles[newRelativePath] = sanitizedBase
+        saveCustomTitles()
+
+        let updatedTrack = AudioTrack(
+            id: newRelativePath,
+            relativePath: newRelativePath,
+            url: finalURL,
+            fileName: newFileNameWithoutExt,
+            fileExtension: ext,
+            title: sanitizedBase,
+            artist: track.artist,
+            album: track.album,
+            duration: track.duration,
+            fileSize: track.fileSize,
+            dateAdded: track.dateAdded,
+            artworkData: track.artworkData
+        )
+
+        if let index = tracks.firstIndex(where: { $0.id == track.id }) {
+            tracks[index] = updatedTrack
+        } else {
+            tracks.append(updatedTrack)
+        }
+        tracks.sort {
+            $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+        }
+
+        return updatedTrack
+    }
+
     func deleteTrack(_ track: AudioTrack) {
         let fm = FileManager.default
         do {
@@ -135,6 +247,9 @@ final class AudioLibraryManager: ObservableObject {
                 try fm.removeItem(at: track.url)
             }
             tracks.removeAll { $0.id == track.id }
+            if customTitles.removeValue(forKey: track.relativePath) != nil {
+                saveCustomTitles()
+            }
         } catch {
             errorMessage = "Failed to delete \"\(track.title)\": \(error.localizedDescription)"
         }
@@ -156,6 +271,42 @@ final class AudioLibraryManager: ObservableObject {
             index += 1
         }
         return candidate
+    }
+
+    nonisolated private static func sanitizeTrackName(_ rawName: String, fileExtension: String) -> String {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let invalidCharacters = CharacterSet(charactersIn: "/\\:*?\"<>|\0").union(.controlCharacters)
+        let components = trimmed.components(separatedBy: invalidCharacters)
+        var cleaned = components.joined(separator: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Avoid double extensions like "song.mp3.mp3" if the user typed the extension.
+        if !fileExtension.isEmpty {
+            let suffix = ".\(fileExtension)"
+            if cleaned.lowercased().hasSuffix(suffix.lowercased()), cleaned.count > suffix.count {
+                cleaned = String(cleaned.dropLast(suffix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        // Reject hidden dot-only names like "." or ".."
+        let strippedDots = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !strippedDots.isEmpty else { return "" }
+
+        return cleaned
+    }
+
+    nonisolated private static func relativePath(for fileURL: URL, under rootURL: URL) -> String {
+        let rootPath = rootURL.standardizedFileURL.path
+        let filePath = fileURL.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        if filePath.hasPrefix(prefix) {
+            return String(filePath.dropFirst(prefix.count))
+        }
+        return fileURL.lastPathComponent
     }
 
     nonisolated private static func discoverAudioFiles(in rootURL: URL) -> [URL] {
@@ -182,7 +333,11 @@ final class AudioLibraryManager: ObservableObject {
         return results
     }
 
-    nonisolated private static func extractTrack(from url: URL) async -> AudioTrack? {
+    nonisolated private static func extractTrack(
+        from url: URL,
+        relativePath: String,
+        customTitle: String?
+    ) async -> AudioTrack? {
         let fileNameWithoutExtension = url.deletingPathExtension().lastPathComponent
         let fileExt = url.pathExtension.lowercased()
 
@@ -244,11 +399,15 @@ final class AudioLibraryManager: ObservableObject {
             }
         }
 
-        let resolvedTitle = embeddedTitle ?? fileNameWithoutExtension
+        let trimmedCustom = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = (trimmedCustom?.isEmpty == false ? trimmedCustom : nil)
+            ?? embeddedTitle
+            ?? fileNameWithoutExtension
         let resolvedArtist = embeddedArtist ?? "Unknown Artist"
 
         return AudioTrack(
-            id: url.standardizedFileURL.path,
+            id: relativePath,
+            relativePath: relativePath,
             url: url,
             fileName: fileNameWithoutExtension,
             fileExtension: fileExt,
