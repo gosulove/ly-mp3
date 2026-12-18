@@ -4,6 +4,12 @@ import Foundation
 import MediaPlayer
 import UIKit
 
+enum RepeatMode: String, CaseIterable {
+    case off
+    case all
+    case one
+}
+
 @MainActor
 final class AudioPlayerManager: ObservableObject {
     @Published private(set) var queue: [AudioTrack] = []
@@ -17,7 +23,7 @@ final class AudioPlayerManager: ObservableObject {
             rebuildPlayOrder(keeping: currentTrack)
         }
     }
-    @Published var isRepeatOneEnabled: Bool = false
+    @Published var repeatMode: RepeatMode = .off
 
     private var playOrder: [AudioTrack] = []
     private var player: AVPlayer?
@@ -262,8 +268,15 @@ final class AudioPlayerManager: ObservableObject {
         isShuffleEnabled.toggle()
     }
 
-    func toggleRepeatOne() {
-        isRepeatOneEnabled.toggle()
+    func cycleRepeatMode() {
+        switch repeatMode {
+        case .off:
+            repeatMode = .all
+        case .all:
+            repeatMode = .one
+        case .one:
+            repeatMode = .off
+        }
     }
 
     // MARK: - Private Playback Engine
@@ -345,13 +358,27 @@ final class AudioPlayerManager: ObservableObject {
     }
 
     private func handlePlaybackEnded() {
-        if isRepeatOneEnabled {
+        switch repeatMode {
+        case .one:
             seek(to: 0)
             player?.play()
             isPlaying = true
             updateNowPlayingInfo()
-        } else {
+
+        case .all:
             nextTrack()
+
+        case .off:
+            guard let current = currentTrack,
+                  let index = playOrder.firstIndex(where: { $0.id == current.id }),
+                  index + 1 < playOrder.count else {
+                // Reached end of current queue/playlist: stop and reset to 0:00 paused.
+                player?.pause()
+                isPlaying = false
+                seek(to: 0)
+                return
+            }
+            startPlaying(playOrder[index + 1])
         }
     }
 

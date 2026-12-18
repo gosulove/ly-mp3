@@ -13,11 +13,11 @@ struct MiniPlayerView: View {
     var body: some View {
         if let track = player.currentTrack {
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     Button(action: onTap) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 10) {
                             ArtworkView(artworkData: track.artworkData, cornerRadius: 10, symbolSize: 18)
-                                .frame(width: 46, height: 46)
+                                .frame(width: 44, height: 44)
                                 .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
 
                             Text(track.title)
@@ -26,22 +26,34 @@ struct MiniPlayerView: View {
                                 .lineLimit(1)
                                 .truncationMode(.tail)
 
-                            Spacer(minLength: 8)
+                            Spacer(minLength: 4)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open Now Playing for \(track.title)")
 
-                    HStack(spacing: 16) {
+                    HStack(spacing: 4) {
+                        Button {
+                            player.previousTrack()
+                        } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 34, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Previous Track")
+
                         Button {
                             player.togglePlayPause()
                         } label: {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.title3.weight(.semibold))
+                                .font(.system(size: 19, weight: .semibold))
                                 .foregroundStyle(.primary)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 36, height: 36)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -51,9 +63,9 @@ struct MiniPlayerView: View {
                             player.nextTrack()
                         } label: {
                             Image(systemName: "forward.fill")
-                                .font(.title3.weight(.semibold))
+                                .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(.primary)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 34, height: 36)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

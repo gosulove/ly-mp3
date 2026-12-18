@@ -255,24 +255,36 @@ struct NowPlayingView: View {
             Spacer()
 
             Button {
-                player.toggleRepeatOne()
+                player.cycleRepeatMode()
             } label: {
+                let isActive = player.repeatMode != .off
                 VStack(spacing: 4) {
-                    Image(systemName: "repeat.1")
+                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(player.isRepeatOneEnabled ? .white : .white.opacity(0.55))
+                        .foregroundStyle(isActive ? .white : .white.opacity(0.55))
                     Circle()
-                        .fill(player.isRepeatOneEnabled ? .white : .clear)
+                        .fill(isActive ? .white : .clear)
                         .frame(width: 4, height: 4)
                 }
                 .frame(width: 44, height: 44)
                 .background(
                     Circle()
-                        .fill(player.isRepeatOneEnabled ? .white.opacity(0.16) : .clear)
+                        .fill(isActive ? .white.opacity(0.16) : .clear)
                 )
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel(player.isRepeatOneEnabled ? "Disable Repeat One" : "Enable Repeat One")
+            .accessibilityLabel(repeatAccessibilityLabel)
+        }
+    }
+
+    private var repeatAccessibilityLabel: String {
+        switch player.repeatMode {
+        case .off:
+            return "Repeat Off"
+        case .all:
+            return "Repeat All"
+        case .one:
+            return "Repeat One"
         }
     }
 
